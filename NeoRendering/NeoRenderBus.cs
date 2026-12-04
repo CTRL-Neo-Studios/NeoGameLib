@@ -3,6 +3,7 @@ using NeoGameLib.Common;
 using NeoGameLib.NeoGO;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using NeoGameLib.NeoRendering.Particles;
 using NeoGameLib.NeoRendering.RenderFeatures.Sprite;
 
 namespace NeoGameLib.NeoRendering;
@@ -13,13 +14,17 @@ namespace NeoGameLib.NeoRendering;
 // so the neo render bus is basically an manager instance for rendering many sprites, i purposefully made it an instance-able object rather than a static class because i cna implement render layers later
 // TODO: implement render layers later based on this architecture
 //
+// particle emitters register the same way and are drawn merged with the sprites by Depth/Order (see DrawWorld).
+//
 // cameras registers themselves on awake like every other bus item. On render, cameras are stacked in Order with CullingMask filtering sprite/text Layers. If there are no enabled cameras in the world, the bus defaults to identity pass, a.k.a the pre-camera behavior.
 public class NeoRenderBus
 {
     private GraphicsDeviceManager _gdm;
     private List<NeoSpriteRenderer> _sprites = new();
     private List<NeoTextRenderer> _texts = new(); // texts render after sprites so they sit on top of the world; screen-space UI is drawn by NeoUI in its own pass, not here
+    private List<NeoParticleEmitter> _emitters = new(); // drawn merged with the sprites by Depth/Order, see DrawWorld
     private List<NeoCamera> _cameras = new();
+    private Texture2D _whitePixel;
     private int _orderCounter = 0;
     private long _cameraRegistrationCounter = 0;
     private bool _cameraOrderDirty;
@@ -156,13 +161,39 @@ public class NeoRenderBus
         _texts.Remove(text);
     }
 
+    // emitters share the sprites' order counter so Order breaks Depth ties across both
+    public void AddEmitter(NeoParticleEmitter emitter)
+    {
+        if (_emitters.Contains(emitter)) return;
+
+        emitter.Order = _orderCounter++;
+        _emitters.Add(emitter);
+    }
+
+    public void RemoveEmitter(NeoParticleEmitter emitter)
+    {
+        _emitters.Remove(emitter);
+    }
+
+    /// <summary>A shared 1x1 white texture for particles w/o texture</summary>
+    internal Texture2D GetWhitePixel()
+    {
+        GraphicsDevice device = _gdm.GraphicsDevice;
+        if (_whitePixel is not null && ReferenceEquals(_whitePixel.GraphicsDevice, device) && !_whitePixel.IsDisposed) return _whitePixel;
+
+        _whitePixel?.Dispose();
+        _whitePixel = new Texture2D(device, 1, 1);
+        _whitePixel.SetData(new[] { Color.White });
+        return _whitePixel;
+    }
+
     /// <summary>
     /// draws everything (the no-camera default fallback)
     /// </summary>
     /// <remarks>Identity pass</remarks>
     public void Draw(SpriteBatch spriteBatch)
     {
-        DrawSprites(spriteBatch, null);
+        DrawWorld(spriteBatch, null);
         DrawTexts(spriteBatch, null);
     }
 
@@ -173,53 +204,76 @@ public class NeoRenderBus
     public void Draw(SpriteBatch spriteBatch, NeoCamera camera)
     {
         int mask = camera.CullingMask;
-        DrawSprites(spriteBatch, mask);
+        DrawWorld(spriteBatch, mask);
         DrawTexts(spriteBatch, mask);
     }
 
+    // higher depth draws first, ties go by order
+    private static int CompareDrawOrder(float depthA, int orderA, float depthB, int orderB)
+    {
+        int tmp = depthB.CompareTo(depthA);
+        return tmp != 0 ? tmp : orderA.CompareTo(orderB);
+    }
+
     /// <summary>
-    /// Draws sprite batch sprites in the render-stacking order.
+    /// Draws sprites and particle emitters in the render-stacking order.
     /// </summary>
     /// <remarks>
-    /// sorts per camera pass; sort once per frame into per-camera buckets if sprite counts grow
+    /// <para>both lists are sorted by the same rule and then merged like the merge step of merge sort, so a particle emitter can sit between any two sprites.</para>
+    /// <para>sorts per camera pass; sort once per frame into per-camera buckets if sprite counts grow</para>
     /// </remarks>
-    private void DrawSprites(SpriteBatch spriteBatch, int? mask)
+    private void DrawWorld(SpriteBatch spriteBatch, int? mask)
     {
-        _sprites.Sort(static (a, b) =>
-        {
-            int tmp = b.Depth.CompareTo(a.Depth);
-            return tmp != 0 ? tmp : a.Order.CompareTo(b.Order); // higher depth is sorted first for render otherwise use order
-        });
+        _sprites.Sort(static (a, b) => CompareDrawOrder(a.Depth, a.Order, b.Depth, b.Order));
+        _emitters.Sort(static (a, b) => CompareDrawOrder(a.Depth, a.Order, b.Depth, b.Order));
 
         using PassSnapshot<NeoSpriteRenderer> sprites = new(_sprites);
-        for (int s = 0; s < sprites.Count; s++)
+        using PassSnapshot<NeoParticleEmitter> emitters = new(_emitters);
+        int s = 0, e = 0;
+        while (s < sprites.Count || e < emitters.Count)
         {
-            NeoSpriteRenderer sp = sprites[s];
-            if (!sp.IsAttached || sp.Texture is null || !sp.Enabled) continue;
-            if (mask.HasValue && (sp.Layer & mask.Value) == 0) continue;
+            bool spriteFirst = e >= emitters.Count ||
+                (s < sprites.Count && CompareDrawOrder(sprites[s].Depth, sprites[s].Order, emitters[e].Depth, emitters[e].Order) <= 0);
 
-            Transform transform = sp.ParentTransform;
-            Vector2 frameSize = (sp.SourceRectangle?.Size ?? sp.Texture.Bounds.Size).ToVector2(); // if source rect is present then use source rect for frame size instead of the sprite texture, because source rect is not null when sprite is animated
-            Vector2 origin = frameSize * sp.Anchor, scale = transform.Scale;
-            SpriteEffects effects = ResolveFlip(frameSize, ref origin, ref scale);
-            NeoSpriteDrawInfo info = new(sp.Texture, sp.SourceRectangle, transform.Position, sp.Color, transform.Rotation, origin, scale, effects, sp.Depth);
-            using PassSnapshot<NeoSpriteRenderFeature> features = new(sp.Features);
+            if (spriteFirst) DrawSprite(spriteBatch, sprites[s++], mask);
+            else DrawEmitter(spriteBatch, emitters[e++], mask);
+        }
+    }
 
-            // features draw in submission order: behind layers, the sprite, then front layers
-            for (int i = 0; i < features.Count; i++)
-            {
-                if (features[i].IsAttached && features[i].Enabled)
-                    features[i].OnDrawBehind(spriteBatch, info);
-            }
+    private static void DrawEmitter(SpriteBatch spriteBatch, NeoParticleEmitter emitter, int? mask)
+    {
+        if (!emitter.IsAttached || !emitter.Enabled || emitter.AliveCount == 0) return;
+        if (mask.HasValue && (emitter.Layer & mask.Value) == 0) return;
 
-            if (!sp.IsAttached) continue;
-            info.Draw(spriteBatch, sp.Texture, sp.Color);
+        emitter.Draw(spriteBatch);
+    }
 
-            for (int i = 0; i < features.Count; i++)
-            {
-                if (features[i].IsAttached && features[i].Enabled)
-                    features[i].OnDrawFront(spriteBatch, info);
-            }
+    private static void DrawSprite(SpriteBatch spriteBatch, NeoSpriteRenderer sp, int? mask)
+    {
+        if (!sp.IsAttached || sp.Texture is null || !sp.Enabled) return;
+        if (mask.HasValue && (sp.Layer & mask.Value) == 0) return;
+
+        Transform transform = sp.ParentTransform;
+        Vector2 frameSize = (sp.SourceRectangle?.Size ?? sp.Texture.Bounds.Size).ToVector2(); // if source rect is present then use source rect for frame size instead of the sprite texture, because source rect is not null when sprite is animated
+        Vector2 origin = frameSize * sp.Anchor, scale = transform.Scale;
+        SpriteEffects effects = ResolveFlip(frameSize, ref origin, ref scale);
+        NeoSpriteDrawInfo info = new(sp.Texture, sp.SourceRectangle, transform.Position, sp.Color, transform.Rotation, origin, scale, effects, sp.Depth);
+        using PassSnapshot<NeoSpriteRenderFeature> features = new(sp.Features);
+
+        // features draw in submission order: behind layers, the sprite, then front layers
+        for (int i = 0; i < features.Count; i++)
+        {
+            if (features[i].IsAttached && features[i].Enabled)
+                features[i].OnDrawBehind(spriteBatch, info);
+        }
+
+        if (!sp.IsAttached) return;
+        info.Draw(spriteBatch, sp.Texture, sp.Color);
+
+        for (int i = 0; i < features.Count; i++)
+        {
+            if (features[i].IsAttached && features[i].Enabled)
+                features[i].OnDrawFront(spriteBatch, info);
         }
     }
 

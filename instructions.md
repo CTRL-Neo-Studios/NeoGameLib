@@ -1027,3 +1027,110 @@ protected override void OnInitialize()
 ```
 
 Note that this affects the world rendering, not the canvas rendering.
+
+## [0.4.6] Particles
+
+`NeoParticleEmitter` is a component like `NeoSpriteRenderer`. it spawns, moves and draws its own particles. everything about the effect is in a `NeoParticleSettings` instance, and the texture is optional (no texture = default white squares, `StartSize` pixels wide)
+
+```csharp
+NeoObject torch = World.Instantiate("Torch", new Vector2(200, 300));
+torch.AddComponent(new NeoParticleEmitter(RenderBus, null, new NeoParticleSettings
+{
+    Rate = 60, // per second
+    Lifetime = (0.6f, 1f), // a tuple = random between the two, a float = fixed
+    Speed = (40f, 80f),
+    StartSize = (4f, 6f),
+    Shape = NeoEmissionShape.Cone(-MathF.PI / 2f, 0.6f), // up, 0.6 radians wide
+    Gravity = new Vector2(0, -30), // y is down, so negative floats up
+    SizeOverLifetime = NeoCurve.Linear(1f, 0f),
+    ColorOverLifetime = NeoGradient.Of(Color.Yellow, Color.OrangeRed, new NeoColor(80, 0, 0, 0)), // last stop alpha 0 = fade out
+    Blend = NeoParticleBlend.Additive,
+}) { Depth = 0.1f });
+```
+
+one-shot hit effect that cleans itself up:
+
+```csharp
+NeoObject hit = World.Instantiate("Hit", enemy.Transform.Position);
+NeoParticleEmitter fx = hit.AddComponent(new NeoParticleEmitter(RenderBus, sparkTexture, new NeoParticleSettings
+{
+    Rate = 0, Loop = false, Duration = 0.1f, DestroyOnFinish = true,
+    Bursts = new() { new NeoParticleBurst(Count: (12f, 16f)) },
+    Speed = (100f, 220f), Drag = 4f, Lifetime = 0.4f, AlignToVelocity = true,
+}));
+// or, with PlayOnAwake = false: fx.Emit(20);
+```
+
+### drawing
+
+- emitters sort together with sprites by `Depth` (higher = further back) then `Order`, so particles can go behind or in front of any sprite. `Layer` and camera culling work the same as sprites
+- `NeoParticleBlend.Additive` makes overlaps glow (fire, sparks, magic). black adds nothing, so dark colors in a gradient fade additive particles out
+- additive still sorts by `Depth` like everything else, no extra pass. how: SpriteBatch's default blend is premultiplied, `result = src + dst * (1 - src.a)`, so drawing a premultiplied color with its alpha set to 0 just adds. the emitter does that for you
+- that trick needs premultiplied textures, which is what the content pipeline makes by default. a texture loaded with `Texture2D.FromFile` without premultiplying will glow in its transparent pixels if they aren't black
+- `Tint` on the emitter multiplies everything (premultiplied, so `Color.White * 0.5f` = half visible)
+
+### settings
+
+| group | properties |
+|---|---|
+| emission | `Duration = 1`, `Loop = true`, `PlayOnAwake = true`, `StartDelay = 0`, `Rate = 10`, `Bursts`, `MaxParticles = 500`, `Seed` (null = random), `DestroyOnFinish = false`, `SimulationSpeed = 1` |
+| spawn | `Shape`, `Lifetime = 1`, `Speed = 50`, `StartSize = 1`, `StartRotation = 0`, `AngularVelocity = 0` |
+| movement | `Space = World`, `Gravity = (0,0)`, `Drag = 0`, `AlignToVelocity = false` |
+| over lifetime | `ColorOverLifetime` (NeoGradient), `SizeOverLifetime` / `SpeedOverLifetime` (NeoCurve), null = no change |
+| drawing | `Frames` (NeoParticleFrames), `Blend = Alpha` |
+
+- units: seconds, world pixels, radians. `Size` multiplies the frame size, so a 16px texture at size 2 is 32px
+- settings are read every frame, so you can change them while it plays. one settings object can be shared by many emitters; `Clone()` it if you want to tweak just one
+- `NeoRange` is a random float per particle: `(min, max)` or a plain float
+- `NeoCurve` / `NeoGradient` are keyed on 0-1 lifetime and linear between keys. `NeoCurve.Of(0, 1, 1, 0)` / `NeoGradient.Of(a, b, c)` space the values evenly
+- `NeoColor` takes MonoGame named colors directly (`Color.Orange`), as straight alpha
+
+### shapes
+
+| helper | spawns | flies |
+|---|---|---|
+| `NeoEmissionShape.Point()` (default) | on the emitter | every direction |
+| `Cone(direction, spread)` | on the emitter | `direction ± spread / 2` |
+| `Circle(radius, edge)` | in the circle, or on the ring with `edge` | outward |
+| `Arc(radius, direction, spread)` | on part of the ring | outward |
+| `Box(size, direction, spread, edge)` | in the box, or on its outline | `direction ± spread / 2` |
+
+angles are like `Transform.Rotation`: 0 = right, π/2 = down, -π/2 = up. shapes follow the emitter's rotation and scale
+
+### space
+
+- `World` (default): particles stay where they spawned when the emitter moves. trails, smoke
+- `Local`: particles move, rotate and scale with the emitter, gravity too. auras, thruster glow
+
+### spritesheet particles
+
+```csharp
+Frames = NeoParticleFrames.FromGrid(new Point(4, 1), new Point(16, 16), NeoParticleFrameMode.OverLifetime)
+// or from an animation you already have (set the emitter's Texture to its sheet):
+Frames = NeoParticleFrames.FromAnimation(explosionAnim, NeoParticleFrameMode.OverLifetime)
+```
+
+modes: `Single` (first frame), `Random` (one random frame each), `OverLifetime` (first frame at birth, last at death), `Animate` (`FrameDuration` per frame, looping)
+
+### controls
+
+`Play()`, `Stop(clear: false)`, `Clear()`, `Restart()` (re-seeds, so a `Seed` replays the same effect), `Emit(count)`, `IsEmitting`, `IsAlive`, `AliveCount`, `OnFinished` (fires once it stopped emitting and the last particle died)
+
+particles only move while the emitter is enabled, and a disabled emitter isn't drawn
+
+### in maps and prefabs
+
+`ParticleSpec` is the settings plus `texture`, `depth`, `order`, `layer`, `tint`, all top-level so an override can change just one thing:
+
+```json
+{ "type": "ParticleSpec", "id": "fire", "properties": {
+    "rate": 40, "lifetime": { "min": 0.5, "max": 1 }, "startSize": { "min": 4 },
+    "shape": { "kind": "circle", "radius": 6 },
+    "colorOverLifetime": { "stops": [ { "time": 0, "color": { "r": 255, "g": 200, "b": 60 } }, { "time": 1, "color": { "r": 255, "g": 0, "b": 0, "a": 0 } } ] },
+    "blend": "additive"
+} }
+```
+
+`"overrides": { "fire": { "rate": 80 } }` doubles it on one map object. remember angles are radians in files too
+
+not in this version: particle collision, sub-emitters, trails, prewarm
