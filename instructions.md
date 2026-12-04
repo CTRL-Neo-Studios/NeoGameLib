@@ -1077,7 +1077,7 @@ NeoParticleEmitter fx = hit.AddComponent(new NeoParticleEmitter(RenderBus, spark
 | spawn | `Shape`, `Lifetime = 1`, `Speed = 50`, `StartSize = 1`, `StartRotation = 0`, `AngularVelocity = 0` |
 | movement | `Space = World`, `Gravity = (0,0)`, `Drag = 0`, `AlignToVelocity = false` |
 | over lifetime | `ColorOverLifetime` (NeoGradient), `SizeOverLifetime` / `SpeedOverLifetime` (NeoCurve), null = no change |
-| drawing | `Frames` (NeoParticleFrames), `Blend = Alpha` |
+| drawing | `Frames` (NeoParticleFrames), `Blend = Alpha`, `Texts` (text particles, needs the emitter's `Font`) |
 
 - units: seconds, world pixels, radians. `Size` multiplies the frame size, so a 16px texture at size 2 is 32px
 - settings are read every frame, so you can change them while it plays. one settings object can be shared by many emitters; `Clone()` it if you want to tweak just one
@@ -1112,15 +1112,38 @@ Frames = NeoParticleFrames.FromAnimation(explosionAnim, NeoParticleFrameMode.Ove
 
 modes: `Single` (first frame), `Random` (one random frame each), `OverLifetime` (first frame at birth, last at death), `Animate` (`FrameDuration` per frame, looping)
 
+### text particles
+
+for when you can't be bothered to draw a sprite. give the emitter a `Font` and the particles become text:
+
+```csharp
+// random string per particle
+NeoParticleEmitter zzz = sleeper.AddComponent(new NeoParticleEmitter(RenderBus, null, new NeoParticleSettings
+{
+    Rate = 2, Texts = new() { "z", "Z" }, Speed = 20f, Shape = NeoEmissionShape.Cone(-MathF.PI / 2f, 0.5f),
+    SizeOverLifetime = NeoCurve.Linear(0.5f, 1.5f), ColorOverLifetime = NeoGradient.Of(Color.White, new NeoColor(255, 255, 255, 0)),
+}) { Font = font });
+
+// damage numbers: one emitter on the enemy, PlayOnAwake = false, then per hit:
+damageFx.EmitText($"-{damage}");
+```
+
+- `Texts` picks one string per particle at random, `EmitText(text, count = 1)` spawns a specific one (it ignores `Texts`)
+- everything else applies to text the same way: color/size curves, rotation, `AlignToVelocity`, additive, Depth sorting
+- size 1 = the font's own size, and the text is centred on the particle
+- no `Font` = text particles quietly draw the texture (or the white square) instead
+- `Frames` doesn't apply to text
+- each text particle measures its string every frame, fine for damage numbers, maybe not for 2000 particles of lorem ipsum
+
 ### controls
 
-`Play()`, `Stop(clear: false)`, `Clear()`, `Restart()` (re-seeds, so a `Seed` replays the same effect), `Emit(count)`, `IsEmitting`, `IsAlive`, `AliveCount`, `OnFinished` (fires once it stopped emitting and the last particle died)
+`Play()`, `Stop(clear: false)`, `Clear()`, `Restart()` (re-seeds, so a `Seed` replays the same effect), `Emit(count)`, `EmitText(text, count)`, `IsEmitting`, `IsAlive`, `AliveCount`, `OnFinished` (fires once it stopped emitting and the last particle died)
 
 particles only move while the emitter is enabled, and a disabled emitter isn't drawn
 
 ### in maps and prefabs
 
-`ParticleSpec` is the settings plus `texture`, `depth`, `order`, `layer`, `tint`, all top-level so an override can change just one thing:
+`ParticleSpec` is the settings plus `texture`, `font`, `depth`, `order`, `layer`, `tint`, all top-level so an override can change just one thing:
 
 ```json
 { "type": "ParticleSpec", "id": "fire", "properties": {

@@ -82,6 +82,7 @@ public class NeoParticleSettings
     // ---- drawing ----
 
     public NeoParticleFrames Frames { get; set; } = null;
+    public List<string> Texts { get; set; } = null;
     public NeoParticleBlend Blend { get; set; } = NeoParticleBlend.Alpha;
 
     /// <summary>A shallow copy: changing the copy's properties won't touch the original, but lists inside (Bursts) are shared.</summary>

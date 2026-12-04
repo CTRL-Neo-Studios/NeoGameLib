@@ -15,6 +15,9 @@ namespace NeoGameLib.NeoRendering.Particles;
 /// A component that spawns, simulates and draws particles. Settings say what it does, Texture what it looks like (null = a white square).
 /// </summary>
 /// <remarks>
+/// <para>Text particles: set Font and either Settings.Texts (random string per particle) or call EmitText("-12"). Text particles draw with the font, everything else still uses the texture.</para>
+/// </remarks>
+/// <remarks>
 /// <para>Depth, Order and Layer work exactly like NeoSpriteRenderer's, and emitters sort together with sprites.</para>
 /// <para>Particles only move while the emitter is enabled. A disabled emitter is not drawn either.</para>
 /// </remarks>
@@ -30,6 +33,7 @@ public class NeoParticleEmitter : NeoComponent
         public float Age;
         public float Lifetime;
         public int Frame;
+        public string Text; // null = draw the texture
     }
 
     private const int MaxLoopsPerFrame = 8; // a tiny Duration with a huge frame time can't spin forever
@@ -46,6 +50,9 @@ public class NeoParticleEmitter : NeoComponent
     private int[] _burstsFired = Array.Empty<int>();
 
     public Texture2D Texture { get; set; }
+
+    /// <summary>The font for text particles (Settings.Texts, EmitText). null = default texture.</summary>
+    public SpriteFont Font { get; set; }
 
     public NeoParticleSettings Settings
     {
@@ -112,7 +119,11 @@ public class NeoParticleEmitter : NeoComponent
     }
 
     /// <summary>Removes every live particle right away.</summary>
-    public void Clear() => _alive = 0;
+    public void Clear()
+    {
+        Array.Clear(_particles, 0, _alive); // drops the text references too
+        _alive = 0;
+    }
 
     /// <summary>Clears, re-seeds the random (same Seed = same effect) and plays from the start.</summary>
     public void Restart()
@@ -128,6 +139,14 @@ public class NeoParticleEmitter : NeoComponent
     {
         EnsureCapacity();
         for (int i = 0; i < count; i++) Spawn();
+        if (count > 0) _finishPending = true;
+    }
+
+    /// <summary>Spawns count particles that all show this text, ignoring Settings.Texts. Damage numbers, "+1", "CRIT!", etc. Needs Font.</summary>
+    public void EmitText(string text, int count = 1)
+    {
+        EnsureCapacity();
+        for (int i = 0; i < count; i++) Spawn(text);
         if (count > 0) _finishPending = true;
     }
 
@@ -205,7 +224,7 @@ public class NeoParticleEmitter : NeoComponent
         }
     }
 
-    private void Spawn()
+    private void Spawn(string text = null)
     {
         if (_alive >= _particles.Length) return;
 
@@ -224,6 +243,8 @@ public class NeoParticleEmitter : NeoComponent
 
         if (s.Frames is { Mode: NeoParticleFrameMode.Random, Frames.Count: > 0 } frames)
             p.Frame = _random.Next(frames.Frames.Count);
+
+        p.Text = text ?? (s.Texts is { Count: > 0 } texts ? texts[_random.Next(texts.Count)] : null);
 
         // world space: bake the emitter's transform in now, so the particle doesn't follow it later
         if (s.Space == NeoParticleSpace.World)
@@ -284,9 +305,10 @@ public class NeoParticleEmitter : NeoComponent
             ref Particle p = ref _particles[i];
             float life = p.Age / p.Lifetime;
 
+            bool asText = Font is not null && !string.IsNullOrEmpty(p.Text);
             Rectangle? source = null;
-            Vector2 frameSize = texture.Bounds.Size.ToVector2();
-            if (hasFrames)
+            Vector2 frameSize = asText ? Font.MeasureString(p.Text) : texture.Bounds.Size.ToVector2();
+            if (hasFrames && !asText)
             {
                 TileRect f = frames[s.Frames.FrameAt(p.Frame, p.Age, life)];
                 source = new Rectangle(f.X, f.Y, f.Width, f.Height);
@@ -311,7 +333,10 @@ public class NeoParticleEmitter : NeoComponent
                 scale *= localScale;
             }
 
-            spriteBatch.Draw(texture, position, source, new Color(color), rotation, frameSize / 2f, scale, SpriteEffects.None, Depth);
+            if (asText)
+                spriteBatch.DrawString(Font, p.Text, position, new Color(color), rotation, frameSize / 2f, scale, SpriteEffects.None, Depth);
+            else
+                spriteBatch.Draw(texture, position, source, new Color(color), rotation, frameSize / 2f, scale, SpriteEffects.None, Depth);
         }
     }
 
