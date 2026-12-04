@@ -11,4 +11,7 @@ public sealed record NeoColor(byte R, byte G, byte B, byte A = 255)
 {
     // SpriteBatch blends premultiplied, so a raw new Color(255, 0, 0, 128) would draw brighter, not half-transparent
     public Color ToColor() => Color.FromNonPremultiplied(R, G, B, A);
+
+    /// <summary>Lets named colors be used directly, e.g. in a NeoGradient: <c>NeoGradient.Of(Color.Orange, Color.Red)</c>. The channels are taken as straight alpha, which is exact for opaque colors.</summary>
+    public static implicit operator NeoColor(Color color) => new(color.R, color.G, color.B, color.A);
 }
