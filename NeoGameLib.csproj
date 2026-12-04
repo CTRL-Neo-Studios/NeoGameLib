@@ -3,7 +3,7 @@
     <TargetFrameworks>net8.0;net9.0</TargetFrameworks>
     
     <PackageId>NeoGameLib</PackageId>
-    <Version>0.4.5</Version>
+    <Version>0.4.6</Version>
     <Authors>Type-32</Authors>
     <Company>CTRL Neo Studios</Company>
     <Description>NeoGameLib: prefab framework for monogame that packs a lot of punch, with not-so-simple collision bus, render bus, architectural stuff, UI stuff, etc.</Description>
@@ -39,7 +39,7 @@
     <None Remove="build/NeoGameLib.targets" />
     <None Include="build/NeoGameLib.targets" Pack="true" PackagePath="build/NeoGameLib.targets" />
   </ItemGroup>
-
+  
   <!-- publishes & bundles the schema tool -->
   <Target Name="PackSchemaTool" BeforeTargets="_GetPackageFiles">
     <PropertyGroup>
