@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using Microsoft.Xna.Framework;
+using NeoGameLib.NeoGO;
 using NeoGameLib.NeoMapping.DurableMap;
 using NeoGameLib.NeoMapping.Grouping;
 
@@ -48,4 +49,23 @@ public sealed class NeoPrefabLibrary
     }
 
     public string ToJson() => NeoJsonIO.Serialize(this);
+
+    /// <summary>
+    /// Instantiates one of this library's prefabs at a world position, with its tags and specs, the same as a map cell would get.
+    /// </summary>
+    /// <remarks>
+    /// <para><c>NeoPrefabLibrary.Load("dungeon").Spawn(world, "Slime", position)</c>. Load the library once and keep it if you spawn often.</para>
+    /// <para>The prefab's collider group is ignored: groups merge neighbouring map cells, which a lone object doesn't have.</para>
+    /// </remarks>
+    public NeoObject Spawn(NeoWorld world, string prefab, Vector2 position, string name = null)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        if (prefab is null || !Prefabs.TryGetValue(prefab, out NeoPrefab def))
+            throw new InvalidOperationException($"no prefab named '{prefab}' in this library");
+
+        NeoObject spawned = world.Instantiate(string.IsNullOrEmpty(name) ? prefab : name, new Transform(position));
+        NeoMap.ApplyTags(spawned, def.Tags);
+        NeoMap.ApplyEntries(spawned, def.Specs, null);
+        return spawned;
+    }
 }

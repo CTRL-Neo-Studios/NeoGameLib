@@ -1157,3 +1157,83 @@ particles only move while the emitter is enabled, and a disabled emitter isn't d
 `"overrides": { "fire": { "rate": 80 } }` doubles it on one map object. remember angles are radians in files too
 
 not in this version: particle collision, sub-emitters, trails, prewarm
+
+## [0.4.7] Grids
+
+grid movement kept getting rewritten per project (a4's GridMapper, a6's 5x5 board, the final project's floors), so the common bits live in `NeoGameLib.NeoGrid` now. cells are `Point`s: `X` = column, `Y` = row, y goes down. it's in layers, use as many as you need:
+
+| piece | what it is |
+|---|---|
+| `Direction2D.ToPoint()`, `point.TryToDirection(out dir)` | one-cell steps and back |
+| `NeoGridMath` | `Four`/`Eight` neighbour sets, `StepDistance`, `DiagonalDistance`, `StepTowards`, `Around`, `Line`, `IsStraight` |
+| `NeoGridLayout` | cell <-> world: `CellToWorld`, `WorldToCell`, `Snap`, `CellBounds`, `InBounds`. `Origin` is the CENTER of cell (0,0), same as `NeoMap.Origin`. a zero `Size` axis = no bounds |
+| `NeoGridSearch` | `FindPath` (breadth first), `Reachable`, `LineOfSight`, `Between`, `ChaseStep`. they take a `Func<Point, bool>` so they work on any board, no world needed |
+| `NeoGridComponent` | one per world: walls, who stands where, moves, `OnEntered`/`OnBumped`, and the searches with its own rules |
+| `NeoGridBody` | on anything standing on a cell: `Cell`, `Facing`, `TryStep`, `TryMoveTo`, `Teleport`, `Leave`, slides its transform after |
+| `GridBodySpec` | `NeoGridBody` from data |
+| `NeoPrefabLibrary.Spawn` | a prefab at runtime, with its tags and specs, like a map cell |
+
+### a grid level in a few lines
+
+```csharp
+// in the world builder / a manager's OnStart
+NeoMap map = NeoMap.Load("level1");
+NeoGridComponent grid = NeoGridComponent.FromMap(world, map); // builds the map, walls = objects tagged "solid"
+
+NeoGridBody player = world.Instantiate("Player", grid.CellToWorld(new Point(3, 2))).AddComponent<NeoGridBody>();
+
+// on input
+if (Input... left) player.TryStep(Direction2D.Left); // false = wall or someone in the way
+
+// an enemy's turn
+List<Point> path = grid.FindPath(slime.Cell, player.Cell, maxLength: 8, mover: slime);
+if (path is { Count: > 1 }) slime.TryMoveTo(path[0]);
+```
+
+already built the map yourself? `NeoGridComponent.FromMap(world, map, map.Build(world))` with the list, or `grid.Track(obj)` per object.
+
+### rules
+
+- a cell is blocked when it's out of bounds, holds an object tagged `SolidTag` (default `"solid"`, set it on creation), was `SetBlocked(cell, true)`, or `grid.Blocks(cell)` returns true. `Blocks` is for anything that changes: `grid.Blocks = cell => doors.IsLocked(cell);`
+- one **solid** body per cell. `Solid = false` bodies (pickups, markers, traps) share cells with anything
+- `body.Passable` replaces the wall rule for that body only (ghosts: `_ => true`). solid bodies and the map bounds still stop it
+- the cell changes the moment a move is allowed, the transform slides after it. so the rules always read where things *are*, even mid-slide
+- searches end on the goal even if it's taken (it's usually who you're chasing), and pass `mover:` so the mover's own cell doesn't block itself
+- `LineOfSight` only looks at walls. for "nothing standing in between" too, walk `NeoGridSearch.Between(a, b)` and check `GetOccupant`
+
+### moving
+
+- `TryStep(Direction2D)` / `TryStep(Point)`: one cell, sets `Facing`. `TryMoveTo(cell)`: any enterable cell (jumps, dashes you checked)
+- `Teleport(cell)`: no slide, no events
+- `Leave()`: off the grid right now (it died, it's only destroyed at the end of the frame). destroying the object does it too
+- sliding: eases out with `Snappiness` (18), or `MoveTime = 0.15f` for an exact smoothstep per step. `IsMoving` while sliding, `OnArrived` when there. `Glide = false` and the body never touches the transform (your own hop animation)
+- events: `body.OnMoved(from, to)`, `body.OnBumped(cell)`, `grid.OnEntered(body, from, to)`, `grid.OnBumped(body, cell)`. exits, spikes and pickups are just `grid.OnEntered` listeners
+
+```csharp
+grid.OnEntered += (body, from, to) =>
+{
+    if (body == player && to == exitCell) LoadNextLevel();
+    foreach (NeoGridBody other in grid.BodiesAt(to))
+        if (other.ParentObject.Tags.Contains("coin")) { coins++; other.ParentObject.DestroyToQueue(); }
+};
+```
+
+### no world? no problem
+
+```csharp
+bool[,] walls = ...;
+List<Point> path = NeoGridSearch.FindPath(from, to, p => !walls[p.X, p.Y]);
+Point next = NeoGridSearch.ChaseStep(enemy, player, p => InBoard(p) && !walls[p.X, p.Y]); // a6's dumb chase
+```
+
+### spawning at runtime
+
+```csharp
+NeoPrefabLibrary dungeon = NeoPrefabLibrary.Load("dungeon"); // load once, keep it
+NeoObject slime = dungeon.Spawn(world, "Slime", position);
+grid.Spawn(dungeon, "Crate", cell); // centered on the cell, and tracked so a solid crate blocks right away
+```
+
+a prefab's collider group is ignored by `Spawn` (groups merge neighbouring map cells, a lone object has none)
+
+not in this version: weighted tiles / A*, hex grids, bodies bigger than one cell, cell triggers from data (use `grid.OnEntered`), soft grid snapping for `NeoMover`
