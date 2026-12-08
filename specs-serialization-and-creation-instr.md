@@ -203,6 +203,7 @@ writing from code (editors, tools): `NeoMap.ToJson()` / `NeoPrefabLibrary.ToJson
 | `SpriteColliderSpec` | none |
 | `CameraSpec` | `zoom = 1`, `order = 0`, `cullingMask = -1` |
 | `TriggerSpec` | `size` (required), `tag` (null = anything), `onEnter` / `onStay` / `onExit` action lists, `offset = (0,0)` |
+| `GridBodySpec` | `solid = true`, `snappiness = 18`, `moveTime = 0` (0.4.7, puts the object on its world's `NeoGridComponent`, see Grids in `instructions.md`) |
 | `ParticleSpec` | `texture` (Texture2D, null = white squares), `font` (SpriteFont, for `texts` text particles), `depth = 0`, `order = 0`, `layer = 1`, `tint` (NeoColor?), plus every `NeoParticleSettings` property at the top level (0.4.6, see Particles in `instructions.md`) |
 
 heads up: `order` on `SpriteSpec`/`TextSpec`/`ParticleSpec` currently does nothing. the render bus overwrites `Order` with its own registration counter when the renderer registers, so draw order is add order. use `depth` until that's fixed.

@@ -353,7 +353,8 @@ public sealed class NeoMap
 
     // overrides merge extra properties into entries with their id as key (or just uses spec name when there's no id) and applies that to every matching entry.
     // a null override clears the entry's properties back to the spec defaults. unknown override keys gives errors
-    private static void ApplyEntries(NeoObject target, List<NeoSpecEntry> entries, Dictionary<string, JsonObject> overrides)
+    // internal so NeoPrefabLibrary.Spawn applies a prefab like a map cell
+    internal static void ApplyEntries(NeoObject target, List<NeoSpecEntry> entries, Dictionary<string, JsonObject> overrides)
     {
         if (entries is null) return;
 
@@ -397,7 +398,7 @@ public sealed class NeoMap
         return merged;
     }
 
-    private static void ApplyTags(NeoObject target, List<string> tags)
+    internal static void ApplyTags(NeoObject target, List<string> tags)
     {
         if (tags is null) return;
         foreach (string tag in tags) target.Tags.Add(tag);
